@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Zeus Volunteers — Adam Rashid</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <nav>
+        <a class="brand" href="../index.html">Adam Rashid</a>
+        <div class="links">
+          <a href="../index.html#projects">Projects</a>
+          <a href="../index.html#skills">Skills</a>
+          <a href="https://github.com/Adamrashid781">GitHub</a>
+          <a href="mailto:adamrashid781@gmail.com">Email</a>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <h1>Zeus Volunteers (Team MERN App)</h1>
+    <p class="meta">MongoDB • Express • React • Node.js • JWT • CSC 131 (Software Engineering), team of five • <a href="https://github.com/Adamrashid781/CSC-131-Zeus-Volunteers">My fork on GitHub</a> • <a href="https://github.com/Techmaster999/CSC-131-Zeus-Volunteers">Team repository</a></p>
+
+    <h2>1. The problem and my part</h2>
+    <p>
+      Zeus Volunteers is a volunteering website where organizers post local events (cultural, medical, environmental, neighborhood cleanups) and volunteers browse, sign up and track them. It was a five-person CSC 131 (Software Engineering) team project on the MERN stack, with accounts, event browsing and creation, admin moderation, reminders and email notifications.
+    </p>
+    <p>
+      <strong>This was a team project, so here is exactly what I did.</strong> The commit history of the repository (Oct 2025 to Dec 2025) lists about 120 non-merge commits from five people; 17 of them are mine. Most of the frontend, the notification system, the Google Maps and Places work and the organizer dashboards were written by teammates. My part was the data layer and the first version of the registration and moderation API:
+    </p>
+    <ul>
+      <li><strong>MongoDB connection and project skeleton:</strong> <code>config/db.js</code> (connect through <code>MONGO_URI</code>, fail fast if it is missing or the connection fails) and the first running Express server.</li>
+      <li><strong>Schemas:</strong> the user-account model (<code>Accounts.model.js</code>) with roles <code>volunteer</code>, <code>organizer</code> and <code>admin</code>, bcrypt password hashing in a <code>pre('save')</code> hook, a <code>matchPassword</code> method, and the password field excluded from queries by default; and the first version of the event model.</li>
+      <li><strong>Event sign-up:</strong> the <code>UserEvent</code> model, which links a user to an event, and the controller that registers a user and lists an event's attendees.</li>
+      <li><strong>Admin approve/deny:</strong> a <code>status</code> field on events (<code>pending</code>, <code>approved</code>, <code>denied</code>, default <code>pending</code>) with <code>reviewedBy</code> and <code>reviewNotes</code>, and the <code>reviewEvent</code> endpoint that sets them.</li>
+      <li><strong>Auth middleware fixes:</strong> corrections to the JWT middleware and to the field names in the auth controller (details below).</li>
+      <li><strong>UI exports:</strong> I committed the Figma-generated page exports for the admin, admin-approval, event-creation and password-recovery screens. Those are generated design exports, not hand-written code.</li>
+    </ul>
+    <p>
+      The version of the code in the repository today has been edited by teammates on top of mine (for example, the sign-up controller now also stores a volunteer role, and approval sends an email to the organizer).
+    </p>
+
+    <h2>2. Architecture, invariants and tradeoffs</h2>
+    <h3>Registrations as a join collection with a database-level uniqueness rule</h3>
+    <p>
+      Instead of embedding attendees inside each event or events inside each user, a <code>UserEvent</code> document holds a <code>userId</code> and an <code>eventId</code>. The schema has a unique compound index on <code>(eventId, userId)</code>, so a user cannot be registered twice for the same event even if two requests arrive at once; the controller maps the resulting duplicate-key error (code 11000) to an HTTP 409. It also validates both IDs with <code>isValidObjectId</code> (400) and checks that the user and the event exist (404) before it writes anything.
+    </p>
+    <p>
+      I wrote two ways to list an event's attendees: one with <code>populate</code> and one MongoDB aggregation (<code>$match</code>, <code>$lookup</code> on the users collection, <code>$unwind</code>, <code>$project</code> of only the safe user fields, <code>$sort</code> by join time). The <code>populate</code> version is the one still mounted on a route; the aggregation version is commented out there.
+    </p>
+
+    <h3>Roles and moderation</h3>
+    <p>
+      The role lives on the user document. Middleware checks the JWT, loads the user, attaches it to the request, and separate <code>admin</code> and <code>organizer</code> guards allow only those roles. Events start as <code>pending</code> and only an admin can change that: the review route is <code>PUT /:eventId/review</code> behind the <code>protect</code> and <code>admin</code> middleware, and event listings and searches filter on the approved state.
+    </p>
+
+    <h2>3. Verification and a bug I fixed</h2>
+    <p>
+      There is no automated test suite in the repository. The evidence of my testing is in the commit history: the account page was committed as "created and tested user account creation page" and the events schema as "Events-schema running", after I ran the server against MongoDB.
+    </p>
+    <h3>Mismatched field names and middleware parameters</h3>
+    <p>
+      My commit "Made corrections to Token" (Dec 2, 2025) fixed two kinds of mismatch. The auth controller read and wrote <code>username</code> and <code>accountType</code>, but the user schema's fields are <code>userName</code> and <code>role</code>; I renamed them in the registration, login and token payload code. And the first version of the <code>protect</code> middleware was declared with the parameter names <code>(requestAnimationFrame, resizeBy, next)</code> but used <code>req</code>-style access in its body and called <code>.status()</code> on <code>requestAnimationFrame</code> and <code>resizeBy</code>; I changed the signature to <code>(req, res, next)</code> and fixed those calls. I also added a <code>requireAuth</code> variant that reads the Bearer token and loads the user by <code>decoded.id</code>.
+    </p>
+    <p>
+      <strong>TODO (Adam):</strong> add what the symptom was (a failed login, a 401 on every request, a crash, something else) and how you found it. The diff shows the fix but not the symptom, so I have not guessed it.
+    </p>
+    <!-- TODO (Adam): replace the paragraph above before submitting. -->
+
+    <h2>4. Evidence and what I would improve</h2>
+    <p>
+      The evidence is the code and history in the team repository and in my fork (links above). My commits include <code>734fe6c</code> (event sign-up), <code>00e8aec</code> (admin approve/deny), <code>18696b6</code> (token corrections) and <code>73cfacb</code> (user accounts).
+    </p>
+    <p>What I would change in the parts I wrote:</p>
+    <ul>
+      <li>The review endpoint takes the admin's ID from the request body (<code>adminId</code>). Since the route already authenticates the admin, it should record <code>req.user._id</code> instead of trusting the client.</li>
+      <li>The sign-up endpoint also reads <code>userId</code> from the body. It should use the authenticated user.</li>
+      <li>My first version of the sign-up controller called <code>findOOneAndUpdate</code> (a typo) in its create path, which is not a Mongoose method and would have failed at runtime; the version in the repository today was rewritten by the team to use <code>findOne</code> followed by <code>create</code>.</li>
+      <li>Add automated tests for registration (duplicate sign-up, invalid IDs) and for the role guards.</li>
+    </ul>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      © 2026 Adam Rashid • <a href="https://github.com/Adamrashid781">GitHub</a> • <a href="mailto:adamrashid781@gmail.com">adamrashid781@gmail.com</a> • <a href="../index.html">Home</a>
+    </div>
+  </footer>
+</body>
+</html>

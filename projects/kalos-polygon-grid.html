@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kalos Polygon Grid Renderer — Adam Rashid</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <nav>
+        <a class="brand" href="../index.html">Adam Rashid</a>
+        <div class="links">
+          <a href="../index.html#projects">Projects</a>
+          <a href="../index.html#skills">Skills</a>
+          <a href="https://github.com/Adamrashid781">GitHub</a>
+          <a href="mailto:adamrashid781@gmail.com">Email</a>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <h1>Animated Polygon Grid Renderer (Java / OpenGL)</h1>
+    <p class="meta">Java • LWJGL / OpenGL 4.1 • GLSL • JOML • Gradle • CSC 133 (Object-Oriented Computer Graphics) • <a href="https://github.com/Adamrashid781/kalos-polygon-grid">Source on GitHub</a></p>
+
+    <h2>1. The problem and my part</h2>
+    <p>
+      Assignment 8 of CSC 133 asked for an animated 10×10 grid of polygons whose side count grows over time, drawn with OpenGL through LWJGL. The program shows 100 polygons; every half second each one gains a side, from triangles up to 37-sided shapes and then back to triangles, and each change gives the shapes new random colors.
+    </p>
+    <p>
+      <strong>What I built:</strong> <code>SrKalosRenderer</code> (geometry generation, the animation loop and the GPU re-upload), the grid constants class <code>SrPolygonArrayData</code>, and a refactor of my earlier renderer so the OpenGL setup and render loop live in one abstract base class, <code>SrRenderer</code>. The renderer, camera, shader and vertex-manager classes it uses came from my earlier assignments in the same course. <strong>Provided:</strong> the driver (<code>Driver.java</code>), the GLSL shaders and the <code>build.gradle</code> template.
+    </p>
+
+    <h2>2. Architecture, invariants and tradeoffs</h2>
+    <h3>Template method: one render pipeline, two scenes</h3>
+    <p>
+      Before this assignment, the setup and loop code sat inside <code>SrLMRenderer</code>, the Land Mondrian renderer from Assignment 6. I moved <code>render()</code>, <code>renderScene()</code>, <code>initOpenGL()</code>, the vertex-attribute setup and the matrix setup into the abstract <code>SrRenderer</code>. <code>render()</code> now runs a fixed sequence: initialize OpenGL, call the abstract <code>fillVertexCoordinates()</code>, create and upload the vertex and index buffers, set up the attributes (position, texture coordinate, color) and matrices, then call <code>renderScene()</code>. A subclass only supplies the geometry, and may override <code>renderScene()</code> for animation. <code>SrLMRenderer</code> shrank to a constructor and <code>fillVertexCoordinates()</code>; <code>SrKalosRenderer</code> overrides both of the hooks.
+    </p>
+
+    <h3>Building a polygon from triangles</h3>
+    <p>
+      Each polygon is a fan: for <code>n</code> sides it writes <code>n</code> triangles, each with the cell center and two neighboring points on a circle of radius 80, at angles <code>2πi/n</code> and <code>2π(i+1)/n</code>. The cell center comes from the window size divided by the grid, and the row index is flipped (<code>GRID_ROWS - 1 - row</code>) because OpenGL's y axis points up while row 0 is the top of the grid. Cells are 360×240 pixels in the 3600×2400 window, so a radius of 80 leaves a gap between neighboring shapes.
+    </p>
+
+    <h3>Buffer sizing and re-upload</h3>
+    <p>
+      The vertex and index arrays are allocated once for the worst case: 10 × 10 polygons × 37 sides × 3 vertices per triangle (× 9 floats per vertex for the vertex array). Every 0.5 seconds the renderer regenerates the whole array on the CPU and uploads both buffers again with <code>GL_DYNAMIC_DRAW</code>, and draws only <code>currentSides × 100 × 3</code> indices, so the unused tail of the worst-case buffer is never drawn. The tradeoff is simplicity over efficiency: it rebuilds and re-uploads every vertex, and allocates new Java buffers each time, even though only the side count changed. At 100 shapes updated twice a second that is cheap enough, but I did not measure it.
+    </p>
+
+    <h2>3. Verification</h2>
+    <p>
+      The project compiles from a clean copy with <code>./gradlew compileJava</code> (<code>BUILD SUCCESSFUL</code>). I did not capture a run of the window for this page, and there are no automated tests; the check for this assignment is visual.
+    </p>
+    <p>
+      <strong>TODO (Adam):</strong> add a screenshot (or short description) of the running window, and the bug or edge case you hit while building it. The commit history for this assignment shows tuning (the polygon radius changed from 60 to 80) and removing an unused class, but no bug story that I can point to.
+    </p>
+    <!-- TODO (Adam): replace the paragraph above before submitting. -->
+
+    <h2>4. Evidence and what I would improve</h2>
+    <p>
+      The evidence is the repository: <code>SrRenderer.java</code>, <code>SrKalosRenderer.java</code> and the README with the build steps. In my local commit history for this assignment the refactor appears as a series of small commits that each move one method from <code>SrLMRenderer</code> into <code>SrRenderer</code>.
+    </p>
+    <p>Next steps:</p>
+    <ul>
+      <li>Compute the polygons once and only change the draw count: pre-generate each side count's vertices, or draw with a per-instance transform, so no CPU rebuild or re-upload is needed per tick.</li>
+      <li>Drive the animation with an elapsed-time step instead of comparing against <code>glfwGetTime()</code> inside the render loop, and make the window size configurable instead of hard-coding 3600×2400.</li>
+      <li>Remove the leftover debug <code>System.out.println</code> calls in <code>fillVertexCoordinates()</code>, which print on every update.</li>
+    </ul>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      © 2026 Adam Rashid • <a href="https://github.com/Adamrashid781">GitHub</a> • <a href="mailto:adamrashid781@gmail.com">adamrashid781@gmail.com</a> • <a href="../index.html">Home</a>
+    </div>
+  </footer>
+</body>
+</html>

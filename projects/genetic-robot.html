@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Genetic-Algorithm Robot — Adam Rashid</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <nav>
+        <a class="brand" href="../index.html">Adam Rashid</a>
+        <div class="links">
+          <a href="../index.html#projects">Projects</a>
+          <a href="../index.html#skills">Skills</a>
+          <a href="https://github.com/Adamrashid781">GitHub</a>
+          <a href="mailto:adamrashid781@gmail.com">Email</a>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <h1>Genetic-Algorithm Robot Simulation</h1>
+    <p class="meta">C++ • Genetic algorithms • Object-oriented design • CISP 400 (Object-Oriented Programming with C++) • <a href="https://github.com/Adamrashid781/genetic-robot">Source on GitHub</a></p>
+
+    <h2>1. The problem and my part</h2>
+    <p>
+      The goal is to <em>evolve</em> behavior instead of programming it. 200 robots with random rule tables explore a walled 12×12 grid, collect batteries to stay alive, and are ranked by how many moves they made. The best half survive and pass on their rules; the rest are replaced by recombined and occasionally mutated copies. The program prints the population's average number of moves after every generation, so you can see whether selection is helping.
+    </p>
+    <p>
+      <strong>What I built:</strong> the whole program, one C++ file (<code>genetic_robot.cpp</code>, about 500 lines): the <code>Map</code> and <code>Robot</code> classes, the sensor model, the rule-matching move logic, selection and breeding (<code>Robot::survivalBots</code>) and the generation loop in <code>main</code>. The file header carries my name, the course (CISP 400, Professor Fowler) and the date, 04/24/2023.
+    </p>
+    <p>
+      <strong>TODO (Adam):</strong> say what the assignment gave you versus what you designed (for example, were the 16-rule gene table, the 5-power start, +5 per battery and the 200-robot population specified by the assignment, or your choices?). The code does not say, so I have not guessed.
+    </p>
+    <!-- TODO (Adam): state which parts of the design were specified by the assignment. -->
+
+    <h2>2. Architecture, invariants and tradeoffs</h2>
+    <h3>Genes as a rule table</h3>
+    <p>
+      Each robot carries a 16×6 character table. A rule is four expected sensor readings (north, east, south, west, each <code>W</code> wall, <code>O</code> open or <code>B</code> battery), the move to make (<code>N</code>, <code>E</code>, <code>S</code>, <code>W</code>) and a score column. At every step the robot reads its four neighbors, scores each of the 16 rules by how many of the four readings match, sorts a copy of the table by that score (a bubble sort over rows) and acts on the chosen rule if the target cell is free. A rule table is a lookup from what the robot sees to what it does, so the whole behavior is 16 rows that selection can copy, swap and mutate. The 16 × 4 sensor columns have 3<sup>4</sup> = 81 possible readings, so a robot cannot have a rule for every situation and has to generalize through partial matches.
+    </p>
+
+    <h3>Fitness and the energy budget</h3>
+    <p>
+      Fitness is <code>movecount</code>. A robot starts with 5 power, every step costs 1, and eating a battery gives 5 back, so a robot that finds batteries lives longer and scores more. Each robot gets its own copy of the map with 40 batteries placed at random open cells, so batteries differ from robot to robot and generation to generation.
+    </p>
+
+    <h3>Selection, crossover and mutation</h3>
+    <p>
+      <code>survivalBots</code> sorts the 200 robots by <code>movecount</code> with <code>std::sort</code> and a comparison function, clears the bottom 100, and fills each cleared slot (100 + i) from survivor i and survivor i + 1: one half of the 16 rules from one, the other half from the other, which is one-point crossover at the midpoint of the table. Mutation overwrites one randomly chosen rule's move with a random direction, with about a 6% chance on each odd-numbered survivor.
+    </p>
+
+    <h2>3. Verification and results</h2>
+    <p>
+      There is no test suite; the only output is the per-generation average. It builds with <code>g++ 16.2</code> on Linux and with Apple <code>clang++</code> (<code>make</code> in the repo), and runs the default 20,000 generations in about 12 to 18 seconds.
+    </p>
+    <p>
+      I ran the unmodified program five times and averaged the printed value over the first 10 generations and over the last 1000 generations:
+    </p>
+    <pre><code>run   first 10 gens   last 1000 gens
+1     4.12            10.04
+2     4.52             7.63
+3     3.45             4.41
+4     4.55             9.78
+5     3.99             7.58</code></pre>
+    <p>
+      The average went up in all five runs, but by very different amounts, and the curve is noisy and flattens out rather than climbing steadily. These numbers show that the population's score changes over time; they do not by themselves show that the genes are improving, because of the issues below.
+    </p>
+
+    <h3>Problems I found when re-reading the code</h3>
+    <p>
+      Reading the code again for this page, I found real flaws that affect how much the algorithm is actually doing. I checked the first one by printing the values in a scratch copy of the program:
+    </p>
+    <ul>
+      <li><strong>Replacement robots barely run.</strong> After breeding, only the 100 survivors have their power reset to 5. The 100 new robots keep power 0, and the move loop is a <code>do/while</code>, so each makes a single iteration. In a scratch copy the survivors' total power was 500 and the new robots' 0, and −70 after their one step. The new half is therefore scored on one move and the printed average is dominated by the survivors.</li>
+      <li><strong>Rule scores are cumulative.</strong> In <code>Robot::move</code> the <code>match</code> counter is declared outside the loop over rules and never reset, so each rule's score includes the earlier rules' matches. The robot also acts on the second row after sorting (<code>tempGene[1]</code>), not the first.</li>
+      <li><strong>The mutation step can go out of range.</strong> It chooses the rule with <code>randNo(1, 16)</code>, which can return 16 for a 16-row table, and its random direction never yields <code>W</code>.</li>
+      <li><strong>Start-up reads an uninitialized position.</strong> <code>set_pos</code> reads <code>thisbot</code> before it is assigned when the constructor first calls it. AddressSanitizer stops the program there; a normal build runs.</li>
+    </ul>
+    <p>
+      I have not fixed these in the repository, which holds the code as I submitted it, and I have not measured how much each one changes the results.
+    </p>
+    <p>
+      <strong>TODO (Adam):</strong> add the bug or surprise you actually hit while building this and how you tracked it down (the list above is what a re-read found, not necessarily what you diagnosed at the time). Optionally add a graph of the per-generation averages from one of your own runs.
+    </p>
+    <!-- TODO (Adam): replace the paragraph above before submitting. -->
+
+    <h2>4. Evidence and what I would improve</h2>
+    <p>
+      The evidence is the repository: <code>genetic_robot.cpp</code>, the Makefile, and the README, which documents the build and the five-run table above.
+    </p>
+    <p>Next steps, in the order I would do them:</p>
+    <ul>
+      <li>Reset power and move count for every robot at the start of each generation, so offspring are scored over a full run, and re-measure.</li>
+      <li>Reset <code>match</code> per rule and act on the best-scoring row, and fix the mutation index range, then compare against the five-run table.</li>
+      <li>Print the best robot's score and the true per-generation average from each fresh population, and seed the random generator from a command-line value so runs can be reproduced.</li>
+      <li>Replace the character-array sort with a small struct per rule and a comparison function, and write a test for the matching logic.</li>
+    </ul>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      © 2026 Adam Rashid • <a href="https://github.com/Adamrashid781">GitHub</a> • <a href="mailto:adamrashid781@gmail.com">adamrashid781@gmail.com</a> • <a href="../index.html">Home</a>
+    </div>
+  </footer>
+</body>
+</html>

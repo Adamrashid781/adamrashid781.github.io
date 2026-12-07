@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Process Lab — Adam Rashid</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <nav>
+        <a class="brand" href="../index.html">Adam Rashid</a>
+        <div class="links">
+          <a href="../index.html#projects">Projects</a>
+          <a href="../index.html#skills">Skills</a>
+          <a href="https://github.com/Adamrashid781">GitHub</a>
+          <a href="mailto:adamrashid781@gmail.com">Email</a>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <h1>Process Lab: fork, exec, zombies and waitpid (C)</h1>
+    <p class="meta">C11 • POSIX processes • /proc • CSC 139 (Operating System Principles) • <a href="https://github.com/Adamrashid781/process-lab">Source on GitHub</a></p>
+
+    <h2>1. The problem and my part</h2>
+    <p>
+      A process that exits stays in the process table as a <em>zombie</em> until its parent collects its exit status with <code>wait</code>. This lab makes that visible. <code>proclab N</code> forks N workers, each of which replaces itself with a tiny program that exits with code <code>10 + index</code>; the parent first observes every worker in the zombie state through <code>/proc</code>, and only then reaps each one with <code>waitpid</code> and checks that the decoded exit code matches.
+    </p>
+    <p>
+      <strong>What I built</strong>, in <code>proclab.c</code>: the child table, the fork/exec loop, the <code>/proc/&lt;pid&gt;/stat</code> parser that detects the zombie state, the polling loop with a deadline, the reap loop, and the error path. <strong>Provided:</strong> the argument parsing and usage text, <code>proclab-worker.c</code>, the Makefile and the written list of required steps.
+    </p>
+
+    <h2>2. Architecture, invariants and tradeoffs</h2>
+    <h3>Reading process state from <code>/proc</code></h3>
+    <p>
+      <code>/proc/&lt;pid&gt;/stat</code> is one line whose second field is the command name in parentheses, followed by a one-letter state. A name may contain spaces or parentheses, so splitting on spaces is unsafe. <code>is_worker_zombie</code> finds the <em>last</em> closing parenthesis with <code>strrchr</code>, checks that the text between the parentheses is exactly <code>proclab-worker</code>, and reads the state character after it (<code>Z</code> means zombie). Checking the name also means a child that never made it through <code>exec</code>, and so is still called <code>proclab</code>, is not mistaken for a worker.
+    </p>
+    <h3>Ordering the life cycle</h3>
+    <p>
+      Spawning, observing zombies and reaping are three separate loops, in that order. If the parent reaped a child immediately after forking it, the zombie state would be gone before it could be read, so the parent keeps all children unreaped until it has seen each one in state <code>Z</code>. The observation loop polls every 5 ms for up to 2 seconds per child, and the sleep retries on <code>EINTR</code>. Each <code>waitpid</code> is also retried on <code>EINTR</code>, and an exit code is only reported when <code>WIFEXITED</code> is true.
+    </p>
+    <h3>Failure handling</h3>
+    <p>
+      If <code>fork</code> or <code>waitpid</code> fails part-way, the parent stops, then calls <code>waitpid</code> on every child it already created so none is left behind. The exit code and the child index travel together in a small <code>Child</code> record, which is how the parent knows which exit code each worker was supposed to return.
+    </p>
+
+    <h2>3. Verification</h2>
+    <p>On Ubuntu with gcc (<code>-Wall -Wextra -Wpedantic -Werror</code>):</p>
+    <pre><code>$ ./proclab 4
+SPAWN index=0 pid=2595 exit=10
+...
+ZOMBIE index=0 pid=2595 name=proclab-worker state=Z
+...
+REAP index=0 pid=2595 exit=10
+...
+DONE spawned=4 reaped=4</code></pre>
+    <ul>
+      <li><code>./proclab 0</code> prints <code>DONE spawned=0 reaped=0</code>; <code>./proclab 20</code> spawns and reaps all 20 children.</li>
+      <li><code>./proclab 21</code> and <code>./proclab abc</code> print the usage line and exit with status 1.</li>
+      <li><code>valgrind --leak-check=full ./proclab 5</code> reports that all heap blocks were freed and 0 errors.</li>
+    </ul>
+    <h3>An edge case: the worker binary is missing</h3>
+    <p>
+      I tested this by renaming <code>proclab-worker</code> so <code>execl</code> fails. Each child prints <code>execl: No such file or directory</code> and exits with 127. The parent prints <code>timeout waiting for pid ... to become zombie</code> for the first child (the name check rejects it because it is still called <code>proclab</code>), still reaps all three (<code>REAP ... exit=127</code>) and prints <code>DONE spawned=3 reaped=3</code> with exit status 0. So no children are left behind, but the program reports success when it should not.
+    </p>
+    <p>
+      <strong>TODO (Adam):</strong> add one bug you actually hit in this lab (for example the zombie being reaped too early, or a wrong state parse) and how you found it. Nothing in the code or comments records one, so I have not written one for you.
+    </p>
+    <!-- TODO (Adam): replace the paragraph above before submitting. -->
+
+    <h2>4. Evidence and what I would improve</h2>
+    <p>
+      The evidence is the repository and the outputs above, which run on a fresh Linux clone with <code>make</code>. Improvements:
+    </p>
+    <ul>
+      <li>Return a non-zero exit status when a worker fails to exec or the zombie check times out, instead of printing <code>DONE</code> and exiting 0.</li>
+      <li>Free the child table on the error path as well as the success path.</li>
+      <li>Replace the 5 ms polling loop with a <code>SIGCHLD</code> handler or <code>waitid</code> with <code>WNOWAIT</code>, which can observe an exited child without reaping it, and so removes the dependence on <code>/proc</code>.</li>
+    </ul>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      © 2026 Adam Rashid • <a href="https://github.com/Adamrashid781">GitHub</a> • <a href="mailto:adamrashid781@gmail.com">adamrashid781@gmail.com</a> • <a href="../index.html">Home</a>
+    </div>
+  </footer>
+</body>
+</html>
