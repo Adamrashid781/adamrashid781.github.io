@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Adam Rashid — Systems & Software Engineer</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <nav>
+        <a class="brand" href="index.html">Adam Rashid</a>
+        <div class="links">
+          <a href="#projects">Projects</a>
+          <a href="#skills">Skills</a>
+          <a href="https://github.com/Adamrashid781">GitHub</a>
+          <a href="mailto:adamrashid781@gmail.com">Email</a>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section>
+      <h1>Adam Rashid</h1>
+      <p class="lead">
+        Computer Science student at Sacramento State (graduating May 2027) focusing on systems programming, concurrency, and network protocols. I like building software where correctness, performance, and failure modes actually matter.
+      </p>
+      <div class="actions">
+        <a class="btn primary" href="#projects">Read Case Studies</a>
+        <a class="btn" href="https://github.com/Adamrashid781">GitHub Profile</a>
+        <a class="btn" href="mailto:adamrashid781@gmail.com">Contact</a>
+      </div>
+    </section>
+
+    <section id="projects">
+      <h2>Featured Engineering Projects</h2>
+
+      <article class="card">
+        <h3><a href="projects/async-cache.html">Concurrent Fetch-On-Miss Cache (C11 / pthreads)</a></h3>
+        <p class="meta">C11 • POSIX Threads • Mutex &amp; Condition Variables • Valgrind / Helgrind • CSC 139</p>
+        <p>
+          Thread-safe variable-size cache. Fast hits keep being served while a slow fetch is in flight, concurrent misses on the same key share one fetch, simultaneous backing fetches are capped, and shutdown wakes every waiting thread. I wrote the synchronization and in-flight state machine; the driver, allocator and test harness were provided.
+        </p>
+        <p>
+          <a href="projects/async-cache.html">Read the technical case study →</a>  | 
+          <a href="https://github.com/Adamrashid781/async-cache">View source on GitHub →</a>
+        </p>
+      </article>
+
+      <article class="card">
+        <h3><a href="projects/vsfs-inspector.html">Read-Only File System Inspector (C11)</a></h3>
+        <p class="meta">C11 • On-disk file system layout • Bitmaps &amp; inodes • Valgrind • CSC 139</p>
+        <p>
+          <code>statimg</code> reads a VSFS disk image without writing to it, walks the directory tree, and reports corruption: bad superblocks, dangling directory entries, directory cycles, link-count mismatches, orphan inodes, duplicate or unmarked blocks, and leaked blocks.
+        </p>
+        <p>
+          <a href="projects/vsfs-inspector.html">Read the technical case study →</a>  | 
+          <a href="https://github.com/Adamrashid781/vsfs-inspector">View source on GitHub →</a>
+        </p>
+      </article>
+
+      <article class="card">
+        <h3><a href="projects/tcp-chat-server.html">Multithreaded TCP Chat Server (Python)</a></h3>
+        <p class="meta">Python 3 • TCP Sockets • Threads &amp; Locks • CSC 138</p>
+        <p>
+          One-thread-per-client chat server with a line-based text protocol: join, list, private messages, broadcast, per-user logs, quit, and an idle-disconnect timeout. Includes a client with a background receive thread.
+        </p>
+        <p>
+          <a href="projects/tcp-chat-server.html">Read the technical case study →</a>  | 
+          <a href="https://github.com/Adamrashid781/tcp-chat-server">View source on GitHub →</a>
+        </p>
+      </article>
+    </section>
+
+    <section id="skills">
+      <h2>Technical Background</h2>
+      <ul>
+        <li><strong>Languages:</strong> C (C11), C++, Java, Python, JavaScript, x86 assembly (Intel syntax)</li>
+        <li><strong>Systems &amp; Networking:</strong> POSIX processes (fork/wait) &amp; threads, mutexes and condition variables, cache allocation and eviction policies, TCP/UDP sockets in Python, a simple FTP-style protocol</li>
+        <li><strong>Tooling:</strong> Linux (Ubuntu in Docker), Git, Make, gcc, Valgrind (including Helgrind), Gradle</li>
+        <li><strong>Other coursework:</strong> OpenGL graphics in Java, a Logisim CPU design, and a team MERN web app (React, Node.js, Express, MongoDB)</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      © 2026 Adam Rashid • <a href="https://github.com/Adamrashid781">GitHub</a> • <a href="mailto:adamrashid781@gmail.com">adamrashid781@gmail.com</a>
+    </div>
+  </footer>
+</body>
+</html>

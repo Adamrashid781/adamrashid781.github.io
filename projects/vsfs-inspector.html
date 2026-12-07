@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Read-Only File System Inspector — Adam Rashid</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <nav>
+        <a class="brand" href="../index.html">Adam Rashid</a>
+        <div class="links">
+          <a href="../index.html#projects">Projects</a>
+          <a href="../index.html#skills">Skills</a>
+          <a href="https://github.com/Adamrashid781">GitHub</a>
+          <a href="mailto:adamrashid781@gmail.com">Email</a>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <h1>Read-Only File System Inspector (<code>statimg</code>)</h1>
+    <p class="meta">C11 • On-disk layout, bitmaps and inodes • CSC 139 (Operating System Principles) •
+      <a href="https://github.com/Adamrashid781/vsfs-inspector">Source on GitHub</a></p>
+
+    <h2>1. The problem and my part</h2>
+    <p>
+      VSFS is a small teaching file system kept in a disk-image file: 64 blocks of 1024 bytes, 64 inodes, a superblock, an inode bitmap, a data bitmap, 8 direct pointers and one indirect pointer per inode. <code>statimg</code> opens an image read-only, prints every file and directory it can reach, and reports any place where the on-disk structures disagree with each other. It exits 0 for a clean image and 1 for a corrupt one.
+    </p>
+    <p>
+      <strong>What I built</strong>, in <code>statimg.c</code> (the file the assignment says to submit): superblock validation, the per-block-pointer checks, the block-list printer, the recursive directory walk, and the whole-image cross-checks. <strong>Provided:</strong> <code>vsfs.h</code> with the on-disk structs, the context struct, the block reader, <code>main</code>, the Makefile, the test images, and the exact output format for each message.
+    </p>
+
+    <h2>2. Architecture, invariants and tradeoffs</h2>
+    <h3>Two passes over in-memory copies</h3>
+    <p>
+      <code>main</code> loads the superblock, both bitmaps and the whole inode table into one context struct. Pass one, <code>walk_dir</code>, follows directory entries from the root and fills <code>actual_refs[inode]</code>, the number of directory entries that point at each inode. Pass two, <code>check_all_inodes_and_blocks</code>, goes through every inode and every data block and compares what the walk found against what the metadata claims. Splitting it this way means each check has one job: the walk answers "what is reachable and how often", the second pass answers "is the bookkeeping consistent with that".
+    </p>
+
+    <h3>Rules the code relies on</h3>
+    <ul>
+      <li><strong>Every directory entry counts, including <code>.</code> and <code>..</code>.</strong> They are added to <code>actual_refs</code> but not printed or followed, which is what makes a directory's link count match its real references.</li>
+      <li><strong>Dangling entries do not count.</strong> An entry that points past the inode table or at a free inode is reported as <code>dangling_dirent</code> and skipped before the reference count is incremented.</li>
+      <li><strong>Nothing from the image is trusted.</strong> Directory names are 28 bytes with no guaranteed terminator, so each is copied into a 29-byte buffer and terminated. Block pointers are range-checked against <code>[data_start, total_blocks)</code> before they are read, including the pointers inside an indirect block.</li>
+      <li><strong>Block ownership is tracked per block.</strong> <code>block_refs</code> counts owners and <code>block_owner</code> remembers the first one, so a second claim prints both inode numbers. Because inodes are checked in order, the "first" inode is the lower-numbered one.</li>
+      <li><strong>Cycles are caught with a visited set.</strong> <code>visited_dir</code> is marked on entry to a directory; reaching an already-visited directory prints <code>dir_cycle</code> instead of recursing.</li>
+    </ul>
+
+    <h2>3. Verification</h2>
+    <p>
+      The provided images each contain one deliberate corruption. On Ubuntu with gcc (<code>-Wall -Wextra -Wpedantic -Werror</code>), the output for each is:
+    </p>
+    <pre><code>clean.img         STATUS clean                                         (exit 0)
+leak_block.img    ERROR leaked_block block=25
+unmarked_block    ERROR unmarked_block inode=3 block=20
+dup_block.img     ERROR duplicate_block block=10 first_inode=1 second_inode=3
+dir_links.img     ERROR dangling_dirent path=/docs/ghost.txt inode=5
+                  ERROR link_count_mismatch inode=1 expected=1 actual=2
+orphan.img        ERROR inode_bitmap_mismatch inode=4 bitmap=0 type=FILE
+                  ERROR orphan_inode inode=4
+cycle.img         ERROR dir_cycle path=/docs/loop inode=0
+bad_magic.img     ERROR bad_superblock magic=0xdeadbeef                (exit 1 for all corrupt images)</code></pre>
+    <p>
+      <code>make test-valgrind</code> on the clean image reports 3 allocations, 3 frees, no leaks and 0 errors. <code>make test</code> in the Makefile covers the clean image and five of the corrupt ones; I ran <code>cycle.img</code> and <code>bad_magic.img</code> by hand.
+    </p>
+
+    <h3>Edge cases the images show</h3>
+    <ul>
+      <li><strong>Hard links.</strong> In <code>clean.img</code>, <code>/a.txt</code> and <code>/docs/a_link.txt</code> are the same inode (1) with a link count of 2, so it is printed twice and counted twice. <code>dir_links.img</code> breaks exactly that: the inode says <code>links=1</code> while two entries point at it, so the check reports expected=1, actual=2.</li>
+      <li><strong>One root cause, two messages.</strong> In <code>orphan.img</code>, inode 4 is marked free in the bitmap but holds a file that nothing links to, so it triggers both <code>inode_bitmap_mismatch</code> and <code>orphan_inode</code>.</li>
+      <li><strong>Indirect blocks.</strong> <code>big.bin</code> in the clean image uses block 18 as its indirect block; the printed list is the eight direct blocks, block 18, then the blocks stored inside it, and the block-ownership check applies to all of them.</li>
+    </ul>
+
+    <h3>A bug I diagnosed</h3>
+    <p>
+      <strong>TODO (Adam):</strong> add one real bug or edge case you hit while writing this, such as a wrong count, a crash on a bad image, or an output-format mismatch, and how you found and fixed it. Nothing in the code or comments records one, so I have not made one up.
+    </p>
+    <!-- TODO (Adam): replace the paragraph above with your own bug story before submitting. -->
+
+    <h2>4. Evidence and what I would improve</h2>
+    <p>
+      The evidence is the repository: the test images in <code>test_imgs/</code>, the output above, and the commands in the README, which run on a fresh clone with <code>make</code>.
+    </p>
+    <p>Known limits and next steps:</p>
+    <ul>
+      <li>The directory walk only reads a directory's direct blocks; directories that use an indirect block would be only partly scanned.</li>
+      <li>Any second reference to an already-visited directory is reported as <code>dir_cycle</code>, even if it is a hard link and not a true loop.</li>
+      <li>No provided image has an out-of-range block pointer, so that error path has not been exercised. I would add a hand-built image for it.</li>
+      <li>It only reports; a repair mode would be the natural extension.</li>
+    </ul>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      © 2026 Adam Rashid • <a href="https://github.com/Adamrashid781">GitHub</a> • <a href="mailto:adamrashid781@gmail.com">adamrashid781@gmail.com</a> • <a href="../index.html">Home</a>
+    </div>
+  </footer>
+</body>
+</html>

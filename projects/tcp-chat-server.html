@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Multithreaded TCP Chat Server — Adam Rashid</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <nav>
+        <a class="brand" href="../index.html">Adam Rashid</a>
+        <div class="links">
+          <a href="../index.html#projects">Projects</a>
+          <a href="../index.html#skills">Skills</a>
+          <a href="https://github.com/Adamrashid781">GitHub</a>
+          <a href="mailto:adamrashid781@gmail.com">Email</a>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <h1>Multithreaded TCP Chat Server</h1>
+    <p class="meta">Python 3 • TCP sockets • Threads &amp; locks • CSC 138 (Computer Network Fundamentals) •
+      <a href="https://github.com/Adamrashid781/tcp-chat-server">Source on GitHub</a></p>
+
+    <h2>1. The problem and my part</h2>
+    <p>
+      A chat server has to handle many clients at once over TCP, keep a shared list of who is online, and clean up correctly when clients quit, vanish or go silent. The server accepts a line-based text protocol: <code>JOIN</code>, <code>LIST</code>, <code>MESG</code> (private), <code>BCST</code> (broadcast), <code>LOG</code> and <code>QUIT</code>. It keeps a per-user log file and drops clients that are idle for 60 seconds.
+    </p>
+    <p>
+      <strong>What I built:</strong> both <code>server.py</code> and <code>client.py</code>; both carry my name in the header. I did not find any starter code in the project folder. Python's standard library (<code>socket</code>, <code>threading</code>) is the only dependency.
+    </p>
+
+    <h2>2. Architecture, invariants and tradeoffs</h2>
+    <ul>
+      <li><strong>One thread per client.</strong> The main thread blocks in <code>accept()</code> and starts a daemon thread per connection. It is simple and each thread can block on its own socket; it will not scale to thousands of clients, but the server caps registered users at 10 (<code>MAX_CLIENTS</code>) and answers <code>Too Many Users</code> beyond that.</li>
+      <li><strong>One lock around shared state.</strong> <code>registered_clients</code> (username to socket and last-activity time) is only read or changed under <code>clients_lock</code>. Code that sends to other clients copies the target list inside the lock and sends after releasing it, so one slow or dead socket cannot block every thread that needs the lock.</li>
+      <li><strong>Idle timeout through the socket timeout.</strong> Each connection calls <code>settimeout(60)</code>, so <code>recv()</code> raises <code>socket.timeout</code> after 60 silent seconds. The handler then tells the client, removes the user and broadcasts that they left. The <code>last_activity</code> field is also updated on each command, but the socket timeout is what actually drives the disconnect.</li>
+      <li><strong>Exactly-once cleanup.</strong> The <code>finally</code> block always closes the socket and removes the user if still registered. <code>QUIT</code> and the timeout path set <code>username = None</code> so the user is not removed and announced twice.</li>
+      <li><strong>Client reads and writes at the same time.</strong> A background thread prints incoming server lines while the main thread reads typed commands. The receive thread buffers bytes until it sees a newline, so a line split across several <code>recv()</code> calls prints as one line.</li>
+    </ul>
+
+    <h2>3. Verification</h2>
+    <p>
+      I tested with a short script that opens raw sockets to a local server (not through <code>client.py</code>). Two clients, <code>alice</code> and <code>bob</code>, joined, listed users, exchanged a private message and a broadcast, sent an unknown recipient and an unknown command, and read the log. What alice saw, in order:
+    </p>
+    <pre><code>alice joined!Connected to server!
+bob joined!
+alice,bob
+bob: hello all
+Unknown Recipient
+Unknown Message
+[2026-12-07 09:33:13] INFO: Message sent by alice to bob - "hi bob"
+[2026-12-07 09:33:14] INFO: Broadcast received from bob - "hello all"</code></pre>
+    <p>
+      After bob sent <code>QUIT</code>, alice received <code>bob left</code> and <code>LIST</code> returned just <code>alice</code>. The log lines show that both sides of a message and of a broadcast are written to the right users' log files. There is no automated test suite, and the 60-second idle path was not exercised in this run.
+    </p>
+
+    <h3>An edge case I found: duplicate usernames</h3>
+    <p>
+      I tested what happens when two clients both send <code>JOIN carol</code>. Both were told <code>carol joined!Connected to server!</code>, and <code>LIST</code> showed a single <code>carol</code>, because the second registration overwrote the first in the dictionary. The first client is then no longer reachable by name. The fix is a check for an existing name inside the same locked section that enforces the user cap; it is not in the current code.
+    </p>
+
+    <h3>A bug I diagnosed</h3>
+    <p>
+      <strong>TODO (Adam):</strong> add one problem you actually hit while building this (for example a thread that left a user registered, a broadcast that blocked, or a protocol message that merged) and how you found and fixed it. Nothing in the code records one, so I have not written one for you.
+    </p>
+    <!-- TODO (Adam): replace the paragraph above with your own bug story before submitting. -->
+
+    <h2>4. Evidence and what I would improve</h2>
+    <p>
+      The evidence is the repository: the two source files, the command table and the sample session in the README, which run with <code>python3 server.py 5055</code> and <code>python3 client.py 127.0.0.1 5055</code>.
+    </p>
+    <p>Known limitations and next steps:</p>
+    <ul>
+      <li>Reject a <code>JOIN</code> for a name that is already registered, and restrict usernames to safe characters, since the name is used directly in the log file path.</li>
+      <li>Frame incoming commands by newline on the server the way the client already does, because the server currently treats each <code>recv()</code> of up to 1024 bytes as one command.</li>
+      <li>Protect log-file appends with a lock, and add automated tests that drive the server with several sockets.</li>
+      <li>For many more clients, move from a thread per client to <code>selectors</code> or <code>asyncio</code>.</li>
+    </ul>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      © 2026 Adam Rashid • <a href="https://github.com/Adamrashid781">GitHub</a> • <a href="mailto:adamrashid781@gmail.com">adamrashid781@gmail.com</a> • <a href="../index.html">Home</a>
+    </div>
+  </footer>
+</body>
+</html>

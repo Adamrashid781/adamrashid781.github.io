@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Concurrent Fetch-On-Miss Cache — Adam Rashid</title>
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <nav>
+        <a class="brand" href="../index.html">Adam Rashid</a>
+        <div class="links">
+          <a href="../index.html#projects">Projects</a>
+          <a href="../index.html#skills">Skills</a>
+          <a href="https://github.com/Adamrashid781">GitHub</a>
+          <a href="mailto:adamrashid781@gmail.com">Email</a>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <h1>Concurrent Fetch-On-Miss Cache</h1>
+    <p class="meta">C11 • POSIX Threads • Mutex &amp; Condition Variables • CSC 139 (Operating System Principles) •
+      <a href="https://github.com/Adamrashid781/async-cache">Source on GitHub</a></p>
+
+    <h2>1. The problem and my part</h2>
+    <p>
+      The cache holds variable-size objects in a fixed memory pool. When a client asks for a key that is not cached, the cache has to fetch it from a slow backing store, and many client threads do this at once. Three things have to hold: a slow fetch must not stall requests that hit the cache, N threads missing on the same key must not cause N fetches (a cache stampede), and no more than <code>max_fetches</code> fetches may run at the same time.
+    </p>
+    <p>
+      <strong>What I built</strong>, all in <code>cache.c</code>: the synchronization state (<code>struct cache_sync</code> and the in-flight table), <code>cache_init</code>, <code>cache_shutdown</code>, <code>cache_destroy</code>, <code>handle_get</code> (hit, coalesced-wait and fetcher paths) and <code>handle_put</code>.
+      <strong>Provided by the course:</strong> the worker/driver code (<code>main.c</code>), trace parser, simulated backing store (<code>backing.c</code>), block allocator (<code>pool.c</code>), hash index, the FIFO and clock victim selection, and the test runner <code>tests/check_p3.py</code>.
+    </p>
+
+    <h2>2. Architecture, invariants and tradeoffs</h2>
+    <h3>One mutex, and the fetch runs outside it</h3>
+    <p>
+      A single mutex in <code>cache_sync</code> protects the index, the pool, the eviction list, the counters and the in-flight list. The key invariant is that <code>backing_fetch()</code>, which simulates slow I/O, is called with that mutex released: <code>handle_get</code> unlocks right before the call and re-locks right after. A fast hit therefore only waits for short critical sections, never for another thread's fetch. The tradeoff is that every hit still takes the same global lock; a finer-grained scheme (per-bucket locks) would be the next step and I did not build it.
+    </p>
+
+    <h3>In-flight entries coalesce concurrent misses</h3>
+    <p>
+      The first miss on a key creates an <code>inflight_t</code> entry (key, state, <code>done</code> flag, waiter count, its own condition variable) and links it into a list. Later requests for that key find the entry, increment its waiter count, and wait on its condition variable instead of fetching. When the fetch finishes the entry's state is set to OK, FAIL, REJECT or ABORT and all waiters are woken, so they report <code>COALESCED_HIT</code>, <code>COALESCED_FAIL</code> or <code>ABORT</code>.
+    </p>
+    <p>
+      The entry is registered <em>before</em> the fetcher waits for a throttle slot, so a second request for the same key still coalesces while the first one is queued behind <code>max_fetches</code>. It is also unlinked from the list before waiters are woken, so a new request can never find a finished entry.
+    </p>
+
+    <h3>Throttling and object lifetime</h3>
+    <p>
+      A second condition variable (<code>slot_cv</code>) and an <code>active_fetches</code> counter enforce <code>max_fetches</code>; the thread that finishes a fetch decrements the counter and signals one waiter. An <code>inflight_t</code> has no single owner: the fetcher frees it if nobody is waiting when it finishes, otherwise the last waiter to wake frees it (<code>waiters == 0 &amp;&amp; done</code>).
+    </p>
+
+    <h3>PUT and shutdown</h3>
+    <p>
+      <code>handle_put</code> waits while a fetch for the same key is in flight, so a PUT cannot be overwritten by a stale fetch result. It checks the object size and rejects an oversized one before touching any existing entry. <code>cache_shutdown</code> sets the shutdown flag under the lock and broadcasts to the throttle condition variable and to every in-flight entry's condition variable. Every wait loop checks the flag, so threads blocked in either place wake and print <code>ABORT</code>.
+    </p>
+    <p>
+      One tradeoff here is deliberate: shutdown wins. In <code>test_tr/shutdown.trace</code> the fetch for <code>S1</code> completes and is cached, but the request that was coalesced on it still prints <code>ABORT</code> because the flag is checked first when it wakes.
+    </p>
+
+    <h2>3. Verification</h2>
+    <p>
+      The provided harness in <code>backing.c</code> independently counts concurrent fetches and prints <code>THROTTLE_VIOLATION</code> or <code>STAMPEDE_VIOLATION</code> if the cache breaks either rule, and <code>tests/check_p3.py</code> parses the event log and cross-checks the final statistics. On Ubuntu (gcc, Valgrind), all of these pass on the final code:
+    </p>
+    <pre><code>$ make test           All P3 cache concurrency checks passed (standard mode).
+$ make test-stress    All P3 cache concurrency checks passed (stress mode).
+$ make test-helgrind  ERROR SUMMARY: 0 errors from 0 contexts   (stampede and stress traces)
+$ make test-valgrind  All heap blocks were freed -- no leaks are possible   (stress and shutdown traces)</code></pre>
+    <p>
+      Traces I used to see the behavior directly (event lines abbreviated):
+    </p>
+    <pre><code># stampede.trace: 4 clients, same key A, 4 threads, --barrier-start
+MISS req=0 key=A
+FETCH_START req=0 key=A active=1/2
+COALESCED_WAIT req=1 key=A
+COALESCED_WAIT req=2 key=A
+COALESCED_WAIT req=3 key=A
+FETCH_DONE req=0 key=A size=200
+COALESCED_HIT req=1 / req=3 / req=2
+STATS hits=1 coalesced_hits=3 misses=2 fetches=2 ...
+
+# throttle.trace: 6 distinct misses, -f 2
+FETCH_START ... active=1/2, then active=2/2 for every later fetch
+STATS ... fetches=6 peak_fetches=2/2
+
+# parallel_hits.trace: a slow fetch is running
+FETCH_START req=1 key=slow_obj active=1/2
+HIT req=2 ... HIT req=7 key=fast_obj      (six hits while the fetch is in flight)
+FETCH_DONE req=1 key=slow_obj size=200</code></pre>
+    <p>
+      Edge cases the traces cover and the code handles: a backing fetch that fails wakes its waiters with <code>COALESCED_FAIL</code> (<code>fetch_fail.trace</code>); a fetched object bigger than the pool is rejected and waiters are woken rather than left hanging; and shutdown while threads are queued for a throttle slot or waiting on an in-flight key (<code>shutdown.trace</code>). The checker also recomputes hits, misses, fetches, evictions and final occupancy from the event log and compares them with the program's <code>STATS</code> line, and requires every request to end in a terminal event (hit, alloc, reject, fail or abort). With <code>--jitter</code> the exact hit and miss counts in <code>stress.trace</code> change between runs because thread timing changes, so the stress mode sweeps 2, 4 and 8 clients with <code>max_fetches</code> of 1, 2 and 4, 20 rounds, and checks those consistency rules rather than fixed numbers.
+    </p>
+
+    <h3>A bug I diagnosed</h3>
+    <p>
+      <strong>TODO (Adam):</strong> add one real bug or race you hit while building this: what the symptom was (hang, double free, wrong stat, Helgrind report), how you found it, and the one-line fix. Nothing in the code or the comments records one, so I have not written one for you.
+    </p>
+    <!-- TODO (Adam): replace the paragraph above with your own bug story before submitting. -->
+
+    <h2>4. Evidence and what I would improve</h2>
+    <p>
+      The evidence is the repository itself: the trace files in <code>test_tr/</code>, the checker in <code>tests/check_p3.py</code>, and the commands above, which run on a fresh clone with <code>make</code>.
+    </p>
+    <p>Next improvements I would make:</p>
+    <ul>
+      <li>Replace the single global lock with per-bucket locking so hits on different keys do not contend.</li>
+      <li>Replace the linear search of the in-flight list with a hash table keyed the same way as the cache index.</li>
+      <li>Add a test that forces the waiter-frees-the-entry path (<code>waiters &gt; 0</code> when the fetch ends) and runs it under Helgrind.</li>
+    </ul>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      © 2026 Adam Rashid • <a href="https://github.com/Adamrashid781">GitHub</a> • <a href="mailto:adamrashid781@gmail.com">adamrashid781@gmail.com</a> • <a href="../index.html">Home</a>
+    </div>
+  </footer>
+</body>
+</html>
